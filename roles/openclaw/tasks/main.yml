@@ -1,4 +1,14 @@
 ---
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - ssh_port is defined
+      - ssh_port | int > 0
+      - adminclaw_ssh_keys | length > 0 or ci_test
+    fail_msg: >-
+      Required variables missing. Set ssh_port (integer) and
+      adminclaw_ssh_keys (list of public keys) in your inventory.
+
 - name: Include system tools installation tasks
   ansible.builtin.include_tasks: system-tools.yml
 
@@ -17,8 +27,32 @@
   ansible.builtin.include_tasks: firewall-linux.yml
   when: not ci_test
 
+- name: Include SSH hardening tasks
+  ansible.builtin.include_tasks: ssh-hardening-linux.yml
+  when: not ci_test
+
+- name: Include kernel hardening tasks
+  ansible.builtin.include_tasks: kernel-hardening-linux.yml
+  when: not ci_test
+
+- name: Include swap configuration tasks
+  ansible.builtin.include_tasks: swap-linux.yml
+  when: not ci_test
+
+- name: Include auditd configuration tasks
+  ansible.builtin.include_tasks: auditd-linux.yml
+  when: not ci_test
+
+- name: Include system cleanup tasks
+  ansible.builtin.include_tasks: cleanup-linux.yml
+  when: not ci_test
+
 - name: Include Node.js installation tasks
   ansible.builtin.include_tasks: nodejs.yml
 
 - name: Include OpenClaw setup tasks
   ansible.builtin.include_tasks: openclaw.yml
+
+- name: Include OpenClaw git-tracked config tasks
+  ansible.builtin.include_tasks: openclaw-git-config.yml
+  when: openclaw_git_config_enabled | bool and not ci_test

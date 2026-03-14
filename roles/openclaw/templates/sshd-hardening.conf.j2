@@ -1,0 +1,29 @@
+# {{ ansible_managed }}
+# OpenClaw SSH hardening — deployed by Ansible
+
+Port {{ ssh_port }}
+
+# Authentication
+PermitRootLogin no
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+KbdInteractiveAuthentication no
+UsePAM yes
+PermitEmptyPasswords no
+PermitUserEnvironment no
+
+# Access control
+AllowUsers {{ ssh_allow_users | join(' ') }}
+MaxAuthTries {{ ssh_max_auth_tries }}
+MaxSessions 3
+LoginGraceTime 30
+
+# Disable unused features
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding no
+
+# Strong algorithms only
+KexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com

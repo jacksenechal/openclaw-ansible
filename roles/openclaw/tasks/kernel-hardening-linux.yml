@@ -1,0 +1,29 @@
+---
+# Linux-specific kernel hardening via sysctl
+
+- name: Deploy kernel hardening sysctl config
+  ansible.builtin.template:
+    src: sysctl-security.conf.j2
+    dest: /etc/sysctl.d/99-openclaw-security.conf
+    owner: root
+    group: root
+    mode: '0644'
+  register: sysctl_config
+
+# Apply immediately (not via handler) so spot-check works in the same run
+- name: Apply sysctl settings now
+  ansible.builtin.command: sysctl --system
+  when: sysctl_config.changed
+  changed_when: true
+
+- name: Spot-check kernel hardening — read net.ipv4.tcp_syncookies
+  ansible.builtin.command: sysctl -n net.ipv4.tcp_syncookies
+  register: sysctl_syncookies
+  changed_when: false
+
+- name: Assert net.ipv4.tcp_syncookies is enabled
+  ansible.builtin.assert:
+    that:
+      - sysctl_syncookies.stdout | trim == "1"
+    fail_msg: "net.ipv4.tcp_syncookies is not set to 1 — SYN flood protection may not be active"
+    success_msg: "net.ipv4.tcp_syncookies = 1 confirmed"

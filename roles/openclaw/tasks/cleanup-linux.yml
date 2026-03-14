@@ -1,0 +1,33 @@
+---
+# Remove packages that increase attack surface but serve no purpose on a production VPS.
+- name: Remove unnecessary attack-surface packages
+  ansible.builtin.apt:
+    name:
+      - nmap
+      - tcpdump
+      - gdb
+      - strace
+      - telnet
+    state: absent
+    purge: true
+  failed_when: false
+
+# ModemManager is a mobile broadband management daemon that is sometimes installed
+# by default on Ubuntu. It has no purpose on a VPS and expands the attack surface.
+- name: Disable and mask ModemManager
+  ansible.builtin.systemd:
+    name: ModemManager.service
+    state: stopped
+    enabled: false
+    masked: true
+  ignore_errors: true
+
+# A umask of 0027 ensures new files are not world-readable by default.
+# This applies to all login and non-login shells via /etc/profile.d/.
+- name: Deploy secure default umask via profile.d
+  ansible.builtin.copy:
+    dest: /etc/profile.d/openclaw-umask.sh
+    content: "umask 0027\n"
+    owner: root
+    group: root
+    mode: "0644"

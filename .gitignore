@@ -13,3 +13,9 @@ vault.yml
 id_rsa*
 host_vars/
 group_vars/
+
+# Local inventory (may contain secrets)
+inventory.yml
+
+# Download cache
+.cache/

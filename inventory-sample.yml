@@ -4,22 +4,40 @@ all:
   children:
     openclaw_servers:
       hosts:
-        # Example 1: Simple IP address
-        192.168.1.100:
-
-        # Example 2: Hostname with specific variables
+        # Example: VPS with custom SSH port
         my-claw-server:
-          ansible_host: 192.168.1.101
-          ansible_user: admin
-          # Override default variables for this host
-          openclaw_install_mode: release
+          ansible_host: 192.168.1.100
+          ansible_user: adminclaw  # Use adminclaw after initial setup
+          ansible_port: 222
 
   # Global variables for all OpenClaw servers
   vars:
-    # SSH Public Keys for the 'openclaw' user (Optional)
-    # If set, these keys will be added to ~/.ssh/authorized_keys
-    # openclaw_ssh_keys:
-    #   - "ssh-ed25519 AAAAC3Nz..."
-    
-    # Tailscale Auth Key (Optional) - Leave empty to skip auto-connect
+    # SSH port (REQUIRED — must match ansible_port and your sshd config)
+    ssh_port: 222
+
+    # SSH public keys for the admin user (REQUIRED — at least one)
+    adminclaw_ssh_keys:
+      - "ssh-ed25519 AAAAC3Nz... user@host"
+
+    # Users allowed to SSH in (default: ['adminclaw'])
+    # During initial setup, include your provider's default user:
+    # ssh_allow_users: ['adminclaw', 'ubuntu']
+
+    # Tailscale Auth Key (Optional) — leave empty to skip auto-connect
     # tailscale_authkey: "tskey-auth-..."
+
+    # Tailscale extra args (Optional) — e.g., --advertise-exit-node
+    # tailscale_extra_args: ""
+
+    # Docker user namespace remapping (default: true)
+    # WARNING: Enabling on existing deployment requires recreating containers
+    # docker_userns_remap: true
+
+    # Swap size (default: 8G)
+    # swap_size: "8G"
+
+    # --- Git-tracked config ---
+    # Preserves self-evolved OpenClaw agent state across reprovisioning
+    # openclaw_git_config_enabled: true  # default: true
+    # openclaw_git_remote: "git@github.com:user/openclaw-config.git"  # optional off-site backup
+    # openclaw_git_commit_interval: "6h"  # default: 6h

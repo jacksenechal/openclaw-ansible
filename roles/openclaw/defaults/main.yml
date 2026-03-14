@@ -4,23 +4,72 @@
 # CI testing mode - skips tasks that require systemd, Docker-in-Docker, or kernel access
 ci_test: false
 
-# Tailscale settings
-# WARNING: Tasks using tailscale_authkey MUST set no_log: true to prevent credential exposure
-tailscale_enabled: false  # Set to true to install and configure Tailscale
-tailscale_authkey: ""  # Optional: set to auto-connect during installation
+# ---------------------------------------------------------------------------
+# SSH hardening
+# ---------------------------------------------------------------------------
+# ssh_port is REQUIRED — no default. Set in your inventory or group_vars.
+# Example: ssh_port: 56486
+# ssh_port:
 
-# Node.js version
-nodejs_version: "22.x"
+# Users permitted to SSH in (written to AllowUsers in sshd_config)
+ssh_allow_users:
+  - adminclaw
 
-# OpenClaw settings
-openclaw_port: 3000
+# Maximum authentication attempts before disconnect
+ssh_max_auth_tries: 3
 
-# OpenClaw config directory
-openclaw_config_dir: "{{ openclaw_home }}/.openclaw"
+# ---------------------------------------------------------------------------
+# Admin user (adminclaw) — system administration, SSH access, full sudo
+# ---------------------------------------------------------------------------
+adminclaw_user: adminclaw
 
-# User settings (will be created as system user)
+# SSH public keys for adminclaw (REQUIRED — at least one key needed for SSH access)
+# Example:
+#   adminclaw_ssh_keys:
+#     - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxx user@host"
+adminclaw_ssh_keys: []
+
+# ---------------------------------------------------------------------------
+# Service user (openclaw) — runs the application, NO SSH, NO sudo
+# ---------------------------------------------------------------------------
 openclaw_user: openclaw
 openclaw_home: /home/openclaw
+
+# ---------------------------------------------------------------------------
+# Tailscale settings
+# ---------------------------------------------------------------------------
+# WARNING: Tasks using tailscale_authkey MUST set no_log: true to prevent credential exposure
+tailscale_enabled: true
+tailscale_authkey: ""  # Optional: set to auto-connect during installation
+tailscale_extra_args: ""  # Optional: extra flags for tailscale up (e.g., --advertise-exit-node)
+
+# ---------------------------------------------------------------------------
+# Docker settings
+# ---------------------------------------------------------------------------
+# Enable user namespace remapping (container root ≠ host root)
+# WARNING: Enabling on existing deployment requires recreating all containers
+docker_userns_remap: true
+
+# ---------------------------------------------------------------------------
+# Swap
+# ---------------------------------------------------------------------------
+swap_size: "8G"
+
+# ---------------------------------------------------------------------------
+# Node.js
+# ---------------------------------------------------------------------------
+nodejs_version: "22.x"
+
+# ---------------------------------------------------------------------------
+# OpenClaw application settings
+# ---------------------------------------------------------------------------
+openclaw_port: 3000
+openclaw_config_dir: "{{ openclaw_home }}/.openclaw"
+
+# Git-tracked config — preserves self-evolved agent state across reprovisioning
+openclaw_git_config_enabled: true
+openclaw_git_remote: ""  # Optional: private repo URL for off-site backup (e.g., git@github.com:user/openclaw-config.git)
+openclaw_git_commit_interval: "6h"  # How often the auto-commit timer fires
 
 # Installation mode: 'release' or 'development'
 # release: Install via pnpm install -g openclaw@latest
@@ -32,11 +81,3 @@ openclaw_repo_url: "https://github.com/openclaw/openclaw.git"
 openclaw_repo_branch: "main"
 openclaw_code_dir: "{{ openclaw_home }}/code"
 openclaw_repo_dir: "{{ openclaw_code_dir }}/openclaw"
-
-# SSH keys for openclaw user
-# Add your public SSH keys here to allow SSH access as openclaw user
-# Example:
-#   openclaw_ssh_keys:
-#     - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx user@host"
-#     - "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDxxxxxxxxxxxxxxxxxxxxxxx user@host"
-openclaw_ssh_keys: []

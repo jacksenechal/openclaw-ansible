@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# Triggers openclaw-config-commit.service every {{ openclaw_git_commit_interval }}.
+
+[Unit]
+Description=Periodic auto-commit of OpenClaw config changes
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec={{ openclaw_git_commit_interval }}
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

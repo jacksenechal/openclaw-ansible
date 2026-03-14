@@ -1,0 +1,54 @@
+---
+# Linux-specific SSH hardening — writes a drop-in to sshd_config.d/ and restarts ssh.socket
+
+# Back up the original sshd_config once, before we touch anything. The 'creates'
+# argument makes this idempotent — it runs only if the backup does not yet exist.
+- name: Back up original sshd_config
+  ansible.builtin.copy:
+    src: /etc/ssh/sshd_config
+    dest: /etc/ssh/sshd_config.bak
+    owner: root
+    group: root
+    mode: '0600'
+    remote_src: true
+    force: false  # never overwrite an existing backup
+
+# Remove any manually created drop-in files that may conflict with ours.
+# We specifically target known hand-crafted files (e.g. 99-custom-port.conf)
+# that pre-date Ansible management. Using find + file absent keeps this
+# idempotent — no error when the files are already gone.
+- name: Find conflicting non-Ansible sshd config drop-ins
+  ansible.builtin.find:
+    paths: /etc/ssh/sshd_config.d
+    patterns:
+      - "99-custom-port.conf"
+  register: conflicting_dropins
+
+- name: Remove conflicting non-Ansible sshd config drop-ins
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ conflicting_dropins.files }}"
+
+# Deploy the hardening drop-in. Using a template (rather than copy) lets
+# Ansible resolve ssh_port, ssh_allow_users, and ssh_max_auth_tries at
+# deploy time. Notifying the handler here means sshd only restarts when
+# the rendered file actually changes.
+- name: Deploy sshd hardening drop-in
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/50-openclaw-hardening.conf
+    owner: root
+    group: root
+    mode: '0644'
+  register: sshd_hardening_conf
+  notify: Restart ssh
+
+# Validate the full sshd config before the handler fires. If sshd -t
+# exits non-zero, the play fails here and the handler is never run,
+# preventing a broken sshd from being restarted into an unrecoverable state.
+- name: Validate sshd configuration
+  ansible.builtin.command: sshd -t
+  register: sshd_config_validation
+  changed_when: false
+  failed_when: sshd_config_validation.rc != 0

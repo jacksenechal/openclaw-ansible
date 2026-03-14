@@ -1,0 +1,26 @@
+# OpenClaw audit rules
+# Managed by Ansible — do not edit manually.
+
+# --- Identity files ---
+-w /etc/passwd -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/gshadow -p wa -k identity
+
+# --- Sudoers changes ---
+-w /etc/sudoers -p wa -k sudo_changes
+-w /etc/sudoers.d/ -p wa -k sudo_changes
+
+# --- SSH daemon configuration ---
+-w /etc/ssh/sshd_config -p wa -k sshd_config
+-w /etc/ssh/sshd_config.d/ -p wa -k sshd_config
+
+# --- Privileged command usage ---
+-w /usr/bin/sudo -p x -k privileged_cmds
+-w /bin/su -p x -k privileged_cmds
+-w /usr/bin/passwd -p x -k privileged_cmds
+-w /usr/sbin/usermod -p x -k privileged_cmds
+-w /usr/sbin/groupmod -p x -k privileged_cmds
+
+# --- Docker daemon configuration ---
+-w /etc/docker/daemon.json -p wa -k docker_config

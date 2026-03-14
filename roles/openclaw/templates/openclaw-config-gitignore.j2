@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+# Exclude secrets, ephemeral data, and large files from config tracking.
+# Tracked: openclaw.json, agents/, workspace/ — the self-evolved state.
+
+# Credentials — never commit secrets
+credentials/
+
+# Logs — ephemeral, not worth versioning
+logs/
+*.log
+
+# Session data — large, ephemeral JSONL files
+sessions/*.jsonl
+sessions/**/*.jsonl
+
+# Workspace — has its own git repo, managed by the agent
+workspace/
+
+# Node/runtime artifacts
+node_modules/
+*.pid
+
+# OS artifacts
+.DS_Store
+Thumbs.db

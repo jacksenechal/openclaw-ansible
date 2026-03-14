@@ -1,0 +1,102 @@
+---
+# Git-tracked OpenClaw config — preserves self-evolved agent state across reprovisioning.
+# Initializes a git repo in ~/.openclaw/ with a systemd timer for periodic auto-commits.
+
+- name: Check if git repo already initialized in openclaw config dir
+  ansible.builtin.stat:
+    path: "{{ openclaw_config_dir }}/.git"
+  register: openclaw_git_dir
+
+- name: Initialize git repo in openclaw config dir
+  ansible.builtin.command:
+    cmd: git init
+    chdir: "{{ openclaw_config_dir }}"
+    creates: "{{ openclaw_config_dir }}/.git"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  when: not openclaw_git_dir.stat.exists
+
+- name: Configure git user for openclaw config repo
+  ansible.builtin.command:
+    cmd: "git config {{ item.key }} '{{ item.value }}'"
+    chdir: "{{ openclaw_config_dir }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  loop:
+    - { key: "user.name", value: "openclaw" }
+    - { key: "user.email", value: "openclaw@localhost" }
+  changed_when: false
+
+- name: Deploy .gitignore for openclaw config repo
+  ansible.builtin.template:
+    src: openclaw-config-gitignore.j2
+    dest: "{{ openclaw_config_dir }}/.gitignore"
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
+    mode: "0644"
+
+- name: Initial commit if repo is empty
+  # Only bootstraps the very first commit. Subsequent commits are handled by
+  # the auto-commit systemd timer. Staging happens here (not before) so that
+  # re-runs never create duplicate "init" commits — once HEAD exists, this
+  # task is a no-op.
+  ansible.builtin.shell:
+    cmd: |
+      if ! git -C {{ openclaw_config_dir }} rev-parse HEAD >/dev/null 2>&1; then
+        git -C {{ openclaw_config_dir }} add -A
+        git -C {{ openclaw_config_dir }} commit -m "init: openclaw config tracking"
+      fi
+    executable: /bin/bash
+  become: true
+  become_user: "{{ openclaw_user }}"
+  register: git_initial_commit
+  changed_when: "'init: openclaw config tracking' in git_initial_commit.stdout"
+
+- name: Configure git remote for off-site backup
+  ansible.builtin.command:
+    cmd: "git remote add origin {{ openclaw_git_remote }}"
+    chdir: "{{ openclaw_config_dir }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  when: openclaw_git_remote | length > 0
+  register: git_remote_add
+  changed_when: git_remote_add.rc == 0
+  failed_when: git_remote_add.rc != 0 and 'already exists' not in git_remote_add.stderr
+
+- name: Update git remote URL if changed
+  ansible.builtin.command:
+    cmd: "git remote set-url origin {{ openclaw_git_remote }}"
+    chdir: "{{ openclaw_config_dir }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  when:
+    - openclaw_git_remote | length > 0
+    - git_remote_add is defined
+    - git_remote_add.rc != 0
+    - "'already exists' in git_remote_add.stderr"
+  changed_when: true
+
+- name: Deploy systemd auto-commit service
+  ansible.builtin.template:
+    src: openclaw-config-commit.service.j2
+    dest: /etc/systemd/system/openclaw-config-commit.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Deploy systemd auto-commit timer
+  ansible.builtin.template:
+    src: openclaw-config-commit.timer.j2
+    dest: /etc/systemd/system/openclaw-config-commit.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable and start auto-commit timer
+  ansible.builtin.systemd:
+    name: openclaw-config-commit.timer
+    enabled: true
+    state: started
+    daemon_reload: true

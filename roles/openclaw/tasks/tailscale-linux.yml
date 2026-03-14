@@ -32,30 +32,64 @@
     name: tailscale
     state: present
 
-- name: Enable Tailscale service (Linux)
+- name: Enable Tailscale service
   ansible.builtin.systemd:
     name: tailscaled
     enabled: true
     state: started
 
-- name: Check if Tailscale is already connected (Linux)
+- name: Check Tailscale connection state
   ansible.builtin.command: tailscale status --json
-  register: tailscale_status_linux
+  register: tailscale_status
   changed_when: false
   failed_when: false
+  check_mode: false  # Always run, even in check mode — read-only command
 
-- name: Display Tailscale auth URL if not connected (Linux)
+- name: Parse Tailscale backend state
+  ansible.builtin.set_fact:
+    tailscale_connected: "{{ (tailscale_status.stdout | from_json).BackendState | default('') == 'Running' }}"
+  when: tailscale_status.rc == 0 and tailscale_status.stdout | length > 0
+
+- name: Set tailscale_connected to false if status check failed
+  ansible.builtin.set_fact:
+    tailscale_connected: false
+  when: tailscale_status.rc != 0 or tailscale_status.stdout | length == 0
+
+- name: Connect Tailscale with authkey
+  ansible.builtin.command: >-
+    tailscale up --authkey={{ tailscale_authkey }}
+    {{ tailscale_extra_args }}
+  when:
+    - not tailscale_connected
+    - tailscale_authkey | length > 0
+  no_log: true
+  changed_when: true
+
+- name: Display Tailscale auth instructions if not connected and no authkey
   ansible.builtin.debug:
     msg:
       - "============================================"
-      - "Tailscale installed but not connected yet"
+      - "Tailscale installed but not connected"
       - "============================================"
       - ""
-      - "To connect this machine to your Tailnet:"
-      - "Run: sudo tailscale up"
+      - "No authkey provided. To connect manually:"
+      - "  sudo tailscale up"
       - ""
-      - "For unattended installation, use an auth key:"
-      - "sudo tailscale up --authkey tskey-auth-xxxxx"
+      - "Or re-run with an authkey:"
+      - "  -e tailscale_authkey=tskey-auth-xxxxx"
       - ""
       - "Get auth key from: https://login.tailscale.com/admin/settings/keys"
-  when: tailscale_status_linux.rc != 0
+  when:
+    - not tailscale_connected
+    - tailscale_authkey | length == 0
+
+- name: Verify Tailscale connection
+  ansible.builtin.command: tailscale status
+  register: tailscale_verify
+  changed_when: false
+  when: tailscale_connected or (tailscale_authkey | length > 0)
+
+- name: Display Tailscale status
+  ansible.builtin.debug:
+    msg: "{{ tailscale_verify.stdout_lines }}"
+  when: tailscale_verify is defined and tailscale_verify.stdout is defined

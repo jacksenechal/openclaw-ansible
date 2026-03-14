@@ -9,24 +9,12 @@
     update_cache: true
 
 - name: Configure fail2ban for SSH protection
-  ansible.builtin.copy:
+  ansible.builtin.template:
+    src: fail2ban-jail.local.j2
     dest: /etc/fail2ban/jail.local
     owner: root
     group: root
     mode: '0644'
-    content: |
-      # OpenClaw security hardening - SSH protection
-      [DEFAULT]
-      bantime = 3600
-      findtime = 600
-      maxretry = 5
-      backend = systemd
-
-      [sshd]
-      enabled = true
-      port = ssh
-      filter = sshd
-      # logpath not needed - systemd backend reads from journal
   notify: Restart fail2ban
 
 - name: Enable and start fail2ban
@@ -90,10 +78,17 @@
     - { direction: 'outgoing', policy: 'allow' }
     - { direction: 'routed', policy: 'deny' }
 
-- name: Allow SSH on port 22
+- name: Deny SSH on default port 22
+  community.general.ufw:
+    rule: deny
+    port: '22'
+    proto: tcp
+    comment: 'Block default SSH port'
+
+- name: Allow SSH on hardened port
   community.general.ufw:
     rule: allow
-    port: '22'
+    port: '{{ ssh_port }}'
     proto: tcp
     comment: 'SSH'
 

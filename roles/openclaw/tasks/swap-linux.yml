@@ -1,0 +1,49 @@
+---
+# Linux swap configuration
+
+- name: Check if swap is already active
+  ansible.builtin.command: swapon --show
+  register: swap_active
+  changed_when: false
+
+- name: Create swapfile with fallocate
+  ansible.builtin.command: fallocate -l {{ swap_size }} /swapfile
+  args:
+    creates: /swapfile
+  when: swap_active.stdout | length == 0
+
+- name: Set swapfile permissions (root-only read/write)
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: '0600'
+  when: swap_active.stdout | length == 0
+
+- name: Format swapfile
+  ansible.builtin.command: mkswap /swapfile
+  when: swap_active.stdout | length == 0
+  changed_when: true
+
+- name: Enable swapfile
+  ansible.builtin.command: swapon /swapfile
+  when: swap_active.stdout | length == 0
+  changed_when: true
+
+- name: Ensure swapfile entry in /etc/fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    line: "/swapfile none swap sw 0 0"
+    regexp: '^/swapfile\s'
+    state: present
+
+- name: Deploy swap sysctl config (low swappiness)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-swap.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # OpenClaw swap tuning — prefer RAM over swap
+      vm.swappiness = 10
+  notify: Apply sysctl

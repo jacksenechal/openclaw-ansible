@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+# Auto-commits OpenClaw config changes to preserve self-evolved agent state.
+# Triggered by openclaw-config-commit.timer (every {{ openclaw_git_commit_interval }}).
+
+[Unit]
+Description=Auto-commit OpenClaw config changes
+After=network.target
+
+[Service]
+Type=oneshot
+User={{ openclaw_user }}
+Group={{ openclaw_user }}
+WorkingDirectory={{ openclaw_config_dir }}
+ExecStart=/bin/bash -c '\
+  cd {{ openclaw_config_dir }} && \
+  git add -A && \
+  if ! git diff --cached --quiet; then \
+    git commit -m "auto: $(date -Is)"; \
+{% if openclaw_git_remote | length > 0 %}
+    git push origin HEAD --quiet 2>/dev/null || true; \
+{% endif %}
+  fi'
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths={{ openclaw_config_dir }}
+PrivateTmp=true

@@ -22,7 +22,7 @@
     group: "{{ openclaw_user }}"
     mode: "{{ item.mode }}"
   loop:
-    - { path: "{{ openclaw_config_dir }}", mode: '0755' }
+    - { path: "{{ openclaw_config_dir }}", mode: '0700' }
     - { path: "{{ openclaw_config_dir }}/sessions", mode: '0755' }
     - { path: "{{ openclaw_config_dir }}/credentials", mode: '0700' }
     - { path: "{{ openclaw_config_dir }}/data", mode: '0755' }
@@ -105,6 +105,20 @@
 # NOTE: We do NOT create config.yml here - openclaw onboard/configure will do that
 # We also do NOT install the systemd service - openclaw onboard --install-daemon will do that
 # The .openclaw directory structure is created above, but config and daemon are user-initiated
+
+- name: Restrict permissions on sensitive config files (if present)
+  # Files may not exist yet before onboarding — failed_when: false silences missing-file errors.
+  # openclaw onboard creates openclaw.json; auth-profiles.json is created on first auth.
+  ansible.builtin.file:
+    path: "{{ item }}"
+    mode: "0600"
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
+    state: file
+  loop:
+    - "{{ openclaw_config_dir }}/openclaw.json"
+    - "{{ openclaw_config_dir }}/auth-profiles.json"
+  failed_when: false
 
 - name: Display configuration note
   ansible.builtin.debug:
