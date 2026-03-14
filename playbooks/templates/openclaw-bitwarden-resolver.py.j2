@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""OpenClaw exec-provider bridge for Bitwarden Secrets Manager CLI.
+
+Supported ids:
+- <secret-uuid>
+- secret/<secret-uuid>
+- key/<exact-secret-key>
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from typing import Any
+
+OPENCLAW_HOME = os.environ.get("OPENCLAW_HOME", "/home/openclaw")
+BWS_PATH = os.environ.get("BWS_PATH", "/usr/local/bin/bws")
+BWS_ACCESS_TOKEN_FILE = os.environ.get(
+    "BWS_ACCESS_TOKEN_FILE", f"{OPENCLAW_HOME}/.config/openclaw-bitwarden-sm/access-token"
+)
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+PASS_ENV = ["HOME", "PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "BWS_PROFILE", "BWS_CONFIG_FILE"]
+
+
+def build_env(token: str | None = None) -> dict[str, str]:
+    env = {"HOME": OPENCLAW_HOME, "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")}
+    for key in PASS_ENV:
+        value = os.environ.get(key)
+        if value:
+            env[key] = value
+    if token:
+        env["BWS_ACCESS_TOKEN"] = token
+    return env
+
+
+def run_bws(args: list[str], token: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        [BWS_PATH, *args],
+        text=True,
+        capture_output=True,
+        env=build_env(token),
+        check=False,
+    )
+    if check and result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or f"bws {' '.join(args)} failed")
+    return result
+
+
+def resolver_error(message: str, ids: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "protocolVersion": 1,
+        "values": {},
+        "errors": {secret_id: {"message": message} for secret_id in (ids or [])},
+    }
+
+
+def load_access_token(ids: list[str]) -> tuple[str | None, dict[str, Any] | None]:
+    if not os.path.isfile(BWS_PATH):
+        return None, resolver_error(f"Bitwarden Secrets Manager CLI not found at {BWS_PATH}", ids)
+    if not os.path.isfile(BWS_ACCESS_TOKEN_FILE):
+        return None, resolver_error(
+            f"Bitwarden Secrets Manager access token file is missing at {BWS_ACCESS_TOKEN_FILE}", ids,
+        )
+    try:
+        with open(BWS_ACCESS_TOKEN_FILE, encoding="utf-8") as f:
+            token = f.read().strip()
+    except OSError as exc:
+        return None, resolver_error(f"Unable to read access token file: {exc}", ids)
+    if not token:
+        return None, resolver_error("Bitwarden Secrets Manager access token file is empty", ids)
+    return token, None
+
+
+def resolve_by_uuid(secret_uuid: str, token: str) -> str:
+    payload = json.loads(run_bws(["secret", "get", secret_uuid], token=token).stdout)
+    value = payload.get("value")
+    if value is None:
+        raise RuntimeError(f"Secret '{secret_uuid}' did not return a value")
+    return value
+
+
+def resolve_by_key(secret_key: str, token: str) -> str:
+    payload = json.loads(run_bws(["secret", "list"], token=token).stdout)
+    matches = [entry for entry in payload if entry.get("key") == secret_key]
+    if not matches:
+        raise RuntimeError(f"No Bitwarden Secrets Manager secret found for key '{secret_key}'")
+    if len(matches) > 1:
+        ids = ", ".join(entry.get("id", "<unknown>") for entry in matches)
+        raise RuntimeError(
+            f"Multiple Bitwarden Secrets Manager secrets matched key '{secret_key}': {ids}. Use a secret UUID instead."
+        )
+    value = matches[0].get("value")
+    if value is None:
+        raise RuntimeError(f"Secret key '{secret_key}' did not return a value")
+    return value
+
+
+def resolve_id(secret_id: str, token: str) -> str:
+    if UUID_RE.match(secret_id):
+        return resolve_by_uuid(secret_id, token)
+    if secret_id.startswith("secret/"):
+        secret_uuid = secret_id[len("secret/") :]
+        if not UUID_RE.match(secret_uuid):
+            raise RuntimeError("secret/<id> refs must use a valid UUID")
+        return resolve_by_uuid(secret_uuid, token)
+    if secret_id.startswith("key/"):
+        secret_key = secret_id[len("key/") :]
+        if not secret_key:
+            raise RuntimeError("key/<name> refs must include an exact Bitwarden secret key")
+        return resolve_by_key(secret_key, token)
+    raise RuntimeError("Unsupported ref id. Use <uuid>, secret/<uuid>, or key/<exact-secret-key>.")
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--self-test":
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "bws_path": BWS_PATH,
+                    "access_token_file": BWS_ACCESS_TOKEN_FILE,
+                }
+            )
+        )
+        return 0
+
+    try:
+        payload = json.load(sys.stdin)
+    except json.JSONDecodeError as exc:
+        print(json.dumps(resolver_error(f"Invalid JSON request: {exc}")))
+        return 0
+
+    ids = payload.get("ids")
+    if payload.get("protocolVersion") != 1 or not isinstance(ids, list):
+        print(json.dumps(resolver_error("Invalid OpenClaw exec-provider request payload")))
+        return 0
+
+    token, error = load_access_token(ids)
+    if error is not None:
+        print(json.dumps(error))
+        return 0
+
+    values: dict[str, str] = {}
+    errors: dict[str, dict[str, str]] = {}
+
+    for secret_id in ids:
+        try:
+            values[secret_id] = resolve_id(secret_id, token)
+        except Exception as exc:  # noqa: BLE001
+            errors[secret_id] = {"message": str(exc)}
+
+    print(json.dumps({"protocolVersion": 1, "values": values, "errors": errors}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

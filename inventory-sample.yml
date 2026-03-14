@@ -36,6 +36,15 @@ all:
     # Swap size (default: 8G)
     # swap_size: "8G"
 
+    # --- Optional: Bitwarden Secrets Manager (one option among many) ---
+    # Most users handle secrets at the OpenClaw plugin level (e.g., 1Password, Vault, or
+    # OpenClaw's built-in exec provider) rather than injecting them here. The BWS lookup
+    # plugin is available if you prefer to pull Ansible-level secrets from Bitwarden SM,
+    # but it is entirely opt-in and not required by the main role.
+    # To use: run playbooks/overlay-bitwarden.yml first, then reference secrets here:
+    # tailscale_authkey: "{{ lookup('openclaw.installer.bws', 'key/tailscale-authkey') }}"
+    # Requires: BWS_ACCESS_TOKEN env var or token file at ~/.config/openclaw-bitwarden-sm/access-token
+
     # --- Git-tracked config ---
     # Preserves self-evolved OpenClaw agent state across reprovisioning
     # openclaw_git_config_enabled: true  # default: true

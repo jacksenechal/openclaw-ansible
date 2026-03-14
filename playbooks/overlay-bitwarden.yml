@@ -1,0 +1,247 @@
+---
+- name: Install Bitwarden Secrets Manager support for OpenClaw secrets exec provider
+  hosts: openclaw_servers
+  become: true
+
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    openclaw_user_name: "{{ openclaw_user | default('openclaw') }}"
+    openclaw_home_dir: "{{ openclaw_home | default('/home/openclaw') }}"
+    openclaw_bitwarden_dir: "{{ openclaw_home_dir }}/.config/openclaw-bitwarden-sm"
+    openclaw_bitwarden_bws_path: /usr/local/bin/bws
+    openclaw_bitwarden_access_token_file: "{{ openclaw_bitwarden_dir }}/access-token"
+    openclaw_bitwarden_resolver_path: /usr/local/bin/openclaw-bitwarden-resolver
+    openclaw_bitwarden_bws_version: "2.0.0"
+    openclaw_bitwarden_bws_asset_arch_map:
+      x86_64: x86_64
+      amd64: x86_64
+      aarch64: aarch64
+      arm64: aarch64
+    openclaw_bitwarden_bws_asset_arch: "{{ openclaw_bitwarden_bws_asset_arch_map[ansible_facts.architecture] | default('') }}"
+    openclaw_bitwarden_bws_url: "https://github.com/bitwarden/sdk-sm/releases/download/bws-v{{ openclaw_bitwarden_bws_version }}/bws-{{ openclaw_bitwarden_bws_asset_arch }}-unknown-linux-gnu-{{ openclaw_bitwarden_bws_version }}.zip"
+    openclaw_bitwarden_bws_local_cache_dir: "{{ playbook_dir }}/../.cache/bitwarden"
+    openclaw_bitwarden_bws_local_archive: "{{ openclaw_bitwarden_bws_local_cache_dir }}/bws-{{ openclaw_bitwarden_bws_version }}-{{ openclaw_bitwarden_bws_asset_arch }}.zip"
+    openclaw_bitwarden_sm_access_token_value: "{{ openclaw_bitwarden_sm_access_token | default('') }}"
+    openclaw_bitwarden_server_base_value: "{{ openclaw_bitwarden_server_base | default('') }}"
+
+  tasks:
+    - name: Validate supported CPU architecture for bws
+      ansible.builtin.assert:
+        that:
+          - openclaw_bitwarden_bws_asset_arch | length > 0
+        fail_msg: >-
+          Unsupported architecture '{{ ansible_facts.architecture }}' for Bitwarden Secrets Manager CLI.
+          Supported architectures: {{ openclaw_bitwarden_bws_asset_arch_map.keys() | list | join(', ') }}
+
+    - name: Ensure Bitwarden Secrets Manager config directory exists
+      ansible.builtin.file:
+        path: "{{ openclaw_bitwarden_dir }}"
+        state: directory
+        owner: "{{ openclaw_user_name }}"
+        group: "{{ openclaw_user_name }}"
+        mode: '0700'
+
+    - name: Check whether legacy Bitwarden Password Manager CLI is installed
+      ansible.builtin.stat:
+        path: "{{ openclaw_home_dir }}/.local/bin/bw"
+      register: openclaw_bitwarden_bw_stat
+
+    - name: Retire legacy Bitwarden Password Manager CLI for openclaw user
+      ansible.builtin.command:
+        argv:
+          - pnpm
+          - remove
+          - --global
+          - '@bitwarden/cli'
+      become: true
+      become_user: "{{ openclaw_user_name }}"
+      environment:
+        HOME: "{{ openclaw_home_dir }}"
+        PNPM_HOME: "{{ openclaw_home_dir }}/.local/share/pnpm"
+        PATH: "{{ openclaw_home_dir }}/.local/bin:{{ openclaw_home_dir }}/.local/share/pnpm:{{ ansible_facts.env.PATH }}"
+      when: openclaw_bitwarden_bw_stat.stat.exists
+
+    - name: Ensure local Bitwarden CLI cache directory exists
+      ansible.builtin.file:
+        path: "{{ openclaw_bitwarden_bws_local_cache_dir }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Download Bitwarden Secrets Manager CLI archive to controller cache
+      ansible.builtin.get_url:
+        url: "{{ openclaw_bitwarden_bws_url }}"
+        dest: "{{ openclaw_bitwarden_bws_local_archive }}"
+        mode: '0644'
+        timeout: 120
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Copy Bitwarden Secrets Manager CLI archive to remote host
+      ansible.builtin.copy:
+        src: "{{ openclaw_bitwarden_bws_local_archive }}"
+        dest: "/tmp/bws-{{ openclaw_bitwarden_bws_version }}-{{ openclaw_bitwarden_bws_asset_arch }}.zip"
+        mode: '0644'
+
+    - name: Ensure remote extraction directory exists
+      ansible.builtin.file:
+        path: "/tmp/bws-{{ openclaw_bitwarden_bws_version }}-{{ openclaw_bitwarden_bws_asset_arch }}"
+        state: directory
+        mode: '0755'
+
+    - name: Extract Bitwarden Secrets Manager CLI archive
+      ansible.builtin.unarchive:
+        src: "/tmp/bws-{{ openclaw_bitwarden_bws_version }}-{{ openclaw_bitwarden_bws_asset_arch }}.zip"
+        dest: "/tmp/bws-{{ openclaw_bitwarden_bws_version }}-{{ openclaw_bitwarden_bws_asset_arch }}"
+        remote_src: true
+        creates: "/tmp/bws-{{ openclaw_bitwarden_bws_version }}-{{ openclaw_bitwarden_bws_asset_arch }}/bws"
+
+    - name: Install Bitwarden Secrets Manager CLI binary
+      ansible.builtin.copy:
+        src: "/tmp/bws-{{ openclaw_bitwarden_bws_version }}-{{ openclaw_bitwarden_bws_asset_arch }}/bws"
+        dest: "{{ openclaw_bitwarden_bws_path }}"
+        owner: root
+        group: root
+        mode: '0755'
+        remote_src: true
+
+    - name: Configure optional Bitwarden Secrets Manager server base
+      ansible.builtin.command:
+        argv:
+          - "{{ openclaw_bitwarden_bws_path }}"
+          - config
+          - server-base
+          - "{{ openclaw_bitwarden_server_base_value }}"
+      become: true
+      become_user: "{{ openclaw_user_name }}"
+      environment:
+        HOME: "{{ openclaw_home_dir }}"
+      when: openclaw_bitwarden_server_base_value | length > 0
+
+    - name: Install OpenClaw Bitwarden Secrets Manager exec-provider resolver
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/templates/openclaw-bitwarden-resolver.py.j2"
+        dest: "{{ openclaw_bitwarden_resolver_path }}"
+        owner: "{{ openclaw_user_name }}"
+        group: "{{ openclaw_user_name }}"
+        mode: '0755'
+
+    - name: Optionally install Bitwarden Secrets Manager access token
+      ansible.builtin.copy:
+        dest: "{{ openclaw_bitwarden_access_token_file }}"
+        content: "{{ openclaw_bitwarden_sm_access_token_value }}\n"
+        owner: "{{ openclaw_user_name }}"
+        group: "{{ openclaw_user_name }}"
+        mode: '0600'
+      when: openclaw_bitwarden_sm_access_token_value | length > 0
+      no_log: true
+
+    - name: Install Bitwarden Secrets Manager usage notes for openclaw user
+      ansible.builtin.copy:
+        dest: "{{ openclaw_bitwarden_dir }}/README.txt"
+        owner: "{{ openclaw_user_name }}"
+        group: "{{ openclaw_user_name }}"
+        mode: '0600'
+        content: |
+          OpenClaw Bitwarden Secrets Manager exec provider
+          ================================================
+
+          Installed files:
+          - Bitwarden Secrets Manager CLI: {{ openclaw_bitwarden_bws_path }}
+          - Resolver: {{ openclaw_bitwarden_resolver_path }}
+          - Access token file: {{ openclaw_bitwarden_access_token_file }}
+
+          Bitwarden side:
+          - Create one Project per claw/VPS.
+          - Create one Machine Account per claw/VPS.
+          - Grant the Machine Account access only to that Project.
+          - Create secrets in that Project (for example TELEGRAM_BOT_TOKEN).
+          - Generate an access token for the Machine Account.
+
+          Server side:
+            sudo su - {{ openclaw_user_name }}
+            mkdir -p {{ openclaw_bitwarden_dir }}
+            chmod 700 {{ openclaw_bitwarden_dir }}
+            printf '%s\n' 'YOUR_BWS_ACCESS_TOKEN' > {{ openclaw_bitwarden_access_token_file }}
+            chmod 600 {{ openclaw_bitwarden_access_token_file }}
+            {{ openclaw_bitwarden_bws_path }} project list
+
+          If you use Bitwarden EU or self-hosted, configure the server first:
+            {{ openclaw_bitwarden_bws_path }} config server-base https://vault.bitwarden.eu
+
+          Supported resolver ids:
+          - <secret-uuid>
+          - secret/<secret-uuid>
+          - key/<exact-secret-key>
+
+          Example OpenClaw provider config:
+            {
+              "secrets": {
+                "providers": {
+                  "bitwarden_sm": {
+                    "source": "exec",
+                    "command": "{{ openclaw_bitwarden_resolver_path }}",
+                    "jsonOnly": true,
+                    "passEnv": ["HOME", "PATH"]
+                  }
+                },
+                "defaults": {
+                  "exec": "bitwarden_sm"
+                }
+              }
+            }
+
+          Example SecretRefs:
+            { "source": "exec", "provider": "bitwarden_sm", "id": "secret/00000000-0000-0000-0000-000000000000" }
+            { "source": "exec", "provider": "bitwarden_sm", "id": "key/TELEGRAM_BOT_TOKEN" }
+
+          Notes:
+          - Use secret UUIDs when possible to avoid name ambiguity.
+          - The resolver reads the machine-account access token from a local file; it does not log in to your personal vault.
+          - Revoking the Bitwarden machine-account access token immediately breaks future secret resolution.
+
+    - name: Verify Bitwarden Secrets Manager CLI binary is available
+      ansible.builtin.command:
+        argv:
+          - "{{ openclaw_bitwarden_bws_path }}"
+          - --version
+      changed_when: false
+      register: openclaw_bitwarden_bws_version_result
+
+    - name: Display Bitwarden Secrets Manager CLI version
+      ansible.builtin.debug:
+        msg: "Bitwarden Secrets Manager CLI installed: {{ openclaw_bitwarden_bws_version_result.stdout | trim }}"
+
+    - name: Verify resolver script self-test
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ openclaw_bitwarden_resolver_path }}"
+          - --self-test
+      environment:
+        OPENCLAW_HOME: "{{ openclaw_home_dir }}"
+        BWS_PATH: "{{ openclaw_bitwarden_bws_path }}"
+        BWS_ACCESS_TOKEN_FILE: "{{ openclaw_bitwarden_access_token_file }}"
+      changed_when: false
+
+    - name: Check whether Bitwarden Secrets Manager access token file exists
+      ansible.builtin.stat:
+        path: "{{ openclaw_bitwarden_access_token_file }}"
+      register: openclaw_bitwarden_access_token_stat
+
+    - name: Validate Bitwarden Secrets Manager machine-account access token
+      ansible.builtin.shell: |
+        BWS_ACCESS_TOKEN="$(tr -d '\n' < '{{ openclaw_bitwarden_access_token_file }}')" \
+        "{{ openclaw_bitwarden_bws_path }}" project list --output none
+      args:
+        executable: /bin/bash
+      become: true
+      become_user: "{{ openclaw_user_name }}"
+      environment:
+        HOME: "{{ openclaw_home_dir }}"
+      when: openclaw_bitwarden_access_token_stat.stat.exists
+      changed_when: false
+      no_log: true
